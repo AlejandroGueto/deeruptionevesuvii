@@ -2,13 +2,50 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <script>
+    // Mantiene la actividad en memoria si el navegador bloquea el almacenamiento.
+    const datosLocales = (() => {
+        const temporal = new Map();
+        let avisado = false;
+        function avisar() {
+            if (avisado) return;
+            avisado = true;
+            const mostrar = () => {
+                const aviso = document.createElement('div');
+                aviso.setAttribute('role','status');
+                aviso.textContent = 'El navegador ha bloqueado el guardado. Los cambios solo se conservarán en esta página.';
+                aviso.style.cssText = 'position:fixed;inset:auto 1rem 1rem;z-index:99999;background:#172033;color:white;font:1rem/1.45 system-ui;padding:.8rem;border-radius:.5rem;pointer-events:none';
+                document.body.append(aviso);
+                setTimeout(() => aviso.remove(), 7500);
+            };
+            if (document.body) mostrar();
+            else document.addEventListener('DOMContentLoaded', mostrar, {once:true});
+        }
+        return {
+            getItem(key) {
+                if (temporal.has(key)) return temporal.get(key);
+                try { return window.localStorage.getItem(key); }
+                catch { avisar(); return null; }
+            },
+            setItem(key, value) {
+                try { window.localStorage.setItem(key, value); temporal.delete(key); }
+                catch { temporal.set(key, String(value)); avisar(); }
+            },
+            removeItem(key) {
+                try { window.localStorage.removeItem(key); temporal.delete(key); }
+                catch { temporal.set(key, null); avisar(); }
+            }
+        };
+    })();
+    </script>
+
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Eruptio Vesuvii - Escape Room Latino PRO</title>
     
     <!-- Tailwind CSS -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Iconos Lucide -->
-    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
     <!-- Leaflet Maps -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -93,6 +130,21 @@
         .pulse-marker .ring { position: absolute; width: 100%; height: 100%; border-radius: 50%; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite; }
         .pulse-marker .core { position: relative; width: 14px; height: 14px; border-radius: 50%; border: 2px solid white; z-index: 10; box-shadow: 0 0 10px rgba(0,0,0,0.8); }
         @keyframes ping { 75%, 100% { transform: scale(2.5); opacity: 0; } }
+    </style>
+    <style>
+        :is(a[href],button,input,textarea,select,summary,[tabindex],[role="button"]):focus-visible {
+            outline: 3px solid #0e7490 !important;
+            outline-offset: 3px;
+            box-shadow: 0 0 0 3px #fff !important;
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: .01ms !important;
+                animation-iteration-count: 1 !important;
+                transition-duration: .01ms !important;
+                scroll-behavior: auto !important;
+            }
+        }
     </style>
 </head>
 <body class="flex flex-col items-center p-4 md:p-8 relative">
@@ -330,6 +382,19 @@
     <script>
         // --- VARIABLES GLOBALES ---
         let timerInterval;
+        let gameDeadline = 0;
+        function remainingSeconds() {
+            return Math.max(0, Math.ceil((gameDeadline - Date.now()) / 1000));
+        }
+
+        function hasTime() {
+            if (!gameDeadline) return false;
+            if (remainingSeconds() > 0) return true;
+            clearInterval(timerInterval);
+            gameOver();
+            return false;
+        }
+
         let timeRemaining = 45 * 60; // 45 min
         let mistakes = 0;
         const BASE_SCORE = 10000;
@@ -589,7 +654,7 @@
 
         // --- STREAMING_CHUNK:Inicializando la aplicación... ---
         window.onload = function() {
-            lucide.createIcons();
+            window.lucide?.createIcons();
             
             const container = document.getElementById('latin-container');
             if (container) { 
@@ -600,11 +665,11 @@
             }
 
             // LIMPIAR ESTADO PARA FORZAR REINICIO DEL CONTADOR AL CARGAR
-            const status = localStorage.getItem('vesubio_pro_status');
+            const status = datosLocales.getItem('vesubio_pro_status');
             if (status === 'playing') {
-                localStorage.removeItem('vesubio_pro_status');
-                localStorage.removeItem('vesubio_pro_endTime');
-                localStorage.removeItem('vesubio_pro_mistakes');
+                datosLocales.removeItem('vesubio_pro_status');
+                datosLocales.removeItem('vesubio_pro_endTime');
+                datosLocales.removeItem('vesubio_pro_mistakes');
             }
 
             checkGameState();
@@ -612,11 +677,11 @@
         };
 
         function checkGameState() {
-            const status = localStorage.getItem('vesubio_pro_status'); 
+            const status = datosLocales.getItem('vesubio_pro_status'); 
             if (status === 'won') {
-                document.getElementById('finalTime').innerText = localStorage.getItem('vesubio_pro_timeStr') || "00:00";
-                document.getElementById('finalMistakes').innerText = localStorage.getItem('vesubio_pro_mistakes') || "0";
-                document.getElementById('finalScore').innerText = localStorage.getItem('vesubio_pro_score') || "0 pts";
+                document.getElementById('finalTime').innerText = datosLocales.getItem('vesubio_pro_timeStr') || "00:00";
+                document.getElementById('finalMistakes').innerText = datosLocales.getItem('vesubio_pro_mistakes') || "0";
+                document.getElementById('finalScore').innerText = datosLocales.getItem('vesubio_pro_score') || "0 pts";
                 hide('introStage'); hide('gameStage'); hide('defeatStage'); show('victoryStage');
             } else if (status === 'lost') {
                 hide('introStage'); hide('gameStage'); hide('victoryStage'); show('defeatStage');
@@ -632,28 +697,30 @@
             const s = seconds % 60;
             return `${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}`;
         }
-        function normalizeString(str) { return str.toLowerCase().trim().replace(/[.,;:"!?()]/g, ''); }
+        function normalizeString(str) { return str.toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[.,;:"!?()]/g, ''); }
 
         function resetGame() {
-            localStorage.removeItem('vesubio_pro_status');
-            localStorage.removeItem('vesubio_pro_endTime');
-            localStorage.removeItem('vesubio_pro_mistakes');
-            localStorage.removeItem('vesubio_notas');
+            datosLocales.removeItem('vesubio_pro_status');
+            datosLocales.removeItem('vesubio_pro_endTime');
+            datosLocales.removeItem('vesubio_pro_mistakes');
+            datosLocales.removeItem('vesubio_notas');
             location.reload(); // Recarga limpia
         }
 
         function openVideo() {
             const modal = document.getElementById('videoModal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('hidden-stage');
-            setTimeout(() => modal.classList.add('active'), 10);
+            modal.transitionTimer = setTimeout(() => modal.classList.add('active'), 10);
             document.getElementById('history-video').src = "https://www.youtube.com/embed/dY_3ggKg0Bc?start=15&autoplay=1";
         }
         function closeVideo() {
             const modal = document.getElementById('videoModal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('active');
-            setTimeout(() => {
+            modal.transitionTimer = setTimeout(() => {
                 modal.classList.add('hidden-stage');
-                document.getElementById('history-video').src = "";
+                document.getElementById('history-video').removeAttribute('src');
             }, 300);
         }
 
@@ -685,7 +752,7 @@
                             ${res.es.tabla ? `${res.es.tabla}` : ''}
                         </div>
                     </div>`;
-                lucide.createIcons();
+                window.lucide?.createIcons();
             } else {
                 // Fallback de seguridad
                 c.innerHTML = `
@@ -695,7 +762,7 @@
                     </div>
                     <p class="text-center text-slate-400 font-serif leading-relaxed bg-slate-800/50 p-6 rounded border border-slate-700">Apolo guarda silencio sobre este vocablo. Confía en tu intuición y el contexto, escriba.</p>
                 `;
-                lucide.createIcons();
+                window.lucide?.createIcons();
             }
         }
 
@@ -741,9 +808,9 @@
             mistakes = 0;
             timeRemaining = 45 * 60; 
             
-            localStorage.setItem('vesubio_pro_status', 'playing');
-            localStorage.setItem('vesubio_pro_mistakes', '0');
-            localStorage.setItem('vesubio_pro_endTime', (Date.now() + timeRemaining * 1000).toString());
+            datosLocales.setItem('vesubio_pro_status', 'playing');
+            datosLocales.setItem('vesubio_pro_mistakes', '0');
+            datosLocales.setItem('vesubio_pro_endTime', (Date.now() + timeRemaining * 1000).toString());
             
             resumeGame();
             showToast("El tiempo comienza a correr...", "warning");
@@ -757,20 +824,28 @@
 
             document.getElementById('timerDisplay').innerText = formatTime(timeRemaining);
             
+            gameDeadline = Number(datosLocales.getItem('vesubio_pro_endTime'));
+            clearInterval(timerInterval);
             timerInterval = setInterval(() => {
-                if (localStorage.getItem('vesubio_pro_status') !== 'playing') return;
-                timeRemaining--;
+                if (datosLocales.getItem('vesubio_pro_status') !== 'playing') {
+                    clearInterval(timerInterval);
+                    gameDeadline = 0;
+                    return;
+                }
+                const previousTime = timeRemaining;
+                timeRemaining = remainingSeconds();
                 document.getElementById('timerDisplay').innerText = formatTime(timeRemaining);
                 
-                if (timeRemaining === 300) { showToast("¡Solo quedan 5 minutos!", "error"); document.getElementById('timerDisplay').classList.add('text-red-500', 'animate-pulse'); }
+                if (previousTime > 300 && timeRemaining > 0 && timeRemaining <= 300) { showToast("¡Solo quedan 5 minutos!", "error"); document.getElementById('timerDisplay').classList.add('text-red-500', 'animate-pulse'); }
                 
                 if (timeRemaining <= 0) { clearInterval(timerInterval); gameOver(); }
             }, 1000);
         }
 
         function gameOver() {
-            if (localStorage.getItem('vesubio_pro_status') === 'won') return;
-            localStorage.setItem('vesubio_pro_status', 'lost');
+            gameDeadline = 0;
+            if (datosLocales.getItem('vesubio_pro_status') === 'won') return;
+            datosLocales.setItem('vesubio_pro_status', 'lost');
             if (timerInterval) clearInterval(timerInterval);
             
             hide('gameStage'); hide('gameHeader'); hide('introStage'); hide('victoryStage'); hide('premium-tools'); 
@@ -778,8 +853,10 @@
         }
 
         function victory() {
+            timeRemaining = remainingSeconds();
+            gameDeadline = 0;
             if (timerInterval) clearInterval(timerInterval);
-            localStorage.setItem('vesubio_pro_status', 'won');
+            datosLocales.setItem('vesubio_pro_status', 'won');
             
             const secondsUsed = (45 * 60) - timeRemaining;
             let finalScore = BASE_SCORE - secondsUsed - (mistakes * 250); 
@@ -790,9 +867,9 @@
             document.getElementById('finalMistakes').innerText = mistakes;
             document.getElementById('finalScore').innerText = finalScore + " pts";
             
-            localStorage.setItem('vesubio_pro_timeStr', timeStr);
-            localStorage.setItem('vesubio_pro_mistakes', mistakes.toString());
-            localStorage.setItem('vesubio_pro_score', finalScore + " pts");
+            datosLocales.setItem('vesubio_pro_timeStr', timeStr);
+            datosLocales.setItem('vesubio_pro_mistakes', mistakes.toString());
+            datosLocales.setItem('vesubio_pro_score', finalScore + " pts");
 
             hide('gameStage'); hide('gameHeader'); hide('defeatStage'); hide('premium-tools'); 
             show('victoryStage');
@@ -801,14 +878,20 @@
         // --- VERIFICACIÓN DE FAROS Y PROGRESIÓN ---
         function handleMistake(errorId) {
             mistakes++; 
-            localStorage.setItem('vesubio_pro_mistakes', mistakes.toString());
-            showToast("Respuesta incorrecta. Tiempo penalizado.", "error");
+            datosLocales.setItem('vesubio_pro_mistakes', mistakes.toString());
+            showToast("Respuesta incorrecta. Se descuentan 250 puntos.", "error");
             const section = document.getElementById(errorId).parentElement;
             section.classList.add('animate-shake');
             setTimeout(() => section.classList.remove('animate-shake'), 500);
         }
 
+        function readLockDigit(id) {
+            const value = document.getElementById(id).value;
+            return /^[0-9]$/.test(value) ? Number(value) : NaN;
+        }
+
         function checkPrueba1() {
+            if (!hasTime()) return;
             const q1 = normalizeString(document.getElementById('p1-q1').value);
             const q2 = normalizeString(document.getElementById('p1-q2').value);
             const q3 = normalizeString(document.getElementById('p1-q3').value);
@@ -836,6 +919,7 @@
         }
 
         function checkPrueba2() {
+            if (!hasTime()) return;
             const q1 = document.querySelector('input[name="t1"]:checked')?.value;
             const q2 = document.querySelector('input[name="t2"]:checked')?.value;
             const translationText = document.getElementById('fullTranslation').value.trim();
@@ -862,6 +946,7 @@
         }
 
         function checkPrueba3() {
+            if (!hasTime()) return;
             const q1 = normalizeString(document.getElementById('p3-q1').value);
             const q2 = normalizeString(document.getElementById('p3-q2').value);
             const q3 = normalizeString(document.getElementById('p3-q3').value);
@@ -893,12 +978,13 @@
         }
 
         function checkPrueba4() {
-            const l1 = parseInt(document.getElementById('lock1').value, 10);
-            const l2 = parseInt(document.getElementById('lock2').value, 10);
-            const l3 = parseInt(document.getElementById('lock3').value, 10);
-            const l4 = parseInt(document.getElementById('lock4').value, 10);
-            const l5 = parseInt(document.getElementById('lock5').value, 10);
-            const l6 = parseInt(document.getElementById('lock6').value, 10);
+            if (!hasTime()) return;
+            const l1 = readLockDigit('lock1');
+            const l2 = readLockDigit('lock2');
+            const l3 = readLockDigit('lock3');
+            const l4 = readLockDigit('lock4');
+            const l5 = readLockDigit('lock5');
+            const l6 = readLockDigit('lock6');
 
             // Código Final: 5-1-7-3-6-3
             if (l1 === 5 && l2 === 1 && l3 === 7 && l4 === 3 && l5 === 6 && l6 === 3) {
@@ -932,20 +1018,25 @@
         }
         function saveTabula() {
             const notes = document.getElementById('scribe-notes').value;
-            localStorage.setItem('vesubio_notas', notes);
+            datosLocales.setItem('vesubio_notas', notes);
         }
         function loadTabula() {
-            const savedNotes = localStorage.getItem('vesubio_notas');
+            const savedNotes = datosLocales.getItem('vesubio_notas');
             if (savedNotes) { document.getElementById('scribe-notes').value = savedNotes; }
         }
 
         // OFRENDA A VULCANO
         function divineSacrifice() {
-            if (timeRemaining <= 180) {
+            if (!hasTime() || remainingSeconds() <= 180) {
                 showToast("Demasiado tarde. Vulcano rechaza tu ofrenda.", "error");
                 return;
             }
-            timeRemaining -= 180;
+            gameDeadline -= 180000;
+            timeRemaining = remainingSeconds();
+            if (timeRemaining <= 300) {
+                document.getElementById('timerDisplay').classList.add('text-red-500', 'animate-pulse');
+            }
+            datosLocales.setItem('vesubio_pro_endTime', String(gameDeadline));
             document.getElementById('timerDisplay').innerText = formatTime(timeRemaining);
             
             document.body.style.boxShadow = "inset 0 0 150px rgba(168, 85, 247, 0.4)";
@@ -975,8 +1066,9 @@
         let romanMap = null;
         function openMapModal() {
             const modal = document.getElementById('map-modal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('hidden', 'hidden-stage');
-            setTimeout(() => {
+            modal.transitionTimer = setTimeout(() => {
                 modal.classList.remove('opacity-0');
                 modal.querySelector('div').classList.replace('scale-95', 'scale-100');
                 
@@ -1005,16 +1097,18 @@
         }
         function closeMapModal() {
             const modal = document.getElementById('map-modal');
+            clearTimeout(modal.transitionTimer);
             modal.querySelector('div').classList.replace('scale-100', 'scale-95');
             modal.classList.add('opacity-0');
-            setTimeout(() => modal.classList.add('hidden', 'hidden-stage'), 300);
+            modal.transitionTimer = setTimeout(() => modal.classList.add('hidden', 'hidden-stage'), 300);
         }
 
         // CIFRADO CÉSAR
         function openCipherModal() {
             const modal = document.getElementById('cipher-modal');
+            clearTimeout(modal.transitionTimer);
             modal.classList.remove('hidden', 'hidden-stage');
-            setTimeout(() => { 
+            modal.transitionTimer = setTimeout(() => { 
                 modal.classList.remove('opacity-0'); 
                 modal.querySelector('div').classList.replace('scale-95', 'scale-100');
                 decodeText(); 
@@ -1022,9 +1116,10 @@
         }
         function closeCipherModal() {
             const modal = document.getElementById('cipher-modal');
+            clearTimeout(modal.transitionTimer);
             modal.querySelector('div').classList.replace('scale-100', 'scale-95');
             modal.classList.add('opacity-0');
-            setTimeout(() => modal.classList.add('hidden', 'hidden-stage'), 300);
+            modal.transitionTimer = setTimeout(() => modal.classList.add('hidden', 'hidden-stage'), 300);
         }
         function decodeText() {
             const shift = parseInt(document.getElementById('cipher-slider').value);
